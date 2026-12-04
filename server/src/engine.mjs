@@ -89,7 +89,7 @@ async function psiLanternData(devtoolsLog) {
 }
 
 async function execute({ url, strategy = 'mobile', categories = [], locale = 'en-US', throttling = 'simulate', insecure = false, cpuSlowdown }) {
-  const chromeFlags = ['--headless=new', '--no-first-run', '--disable-gpu', '--no-default-browser-check'];
+  const chromeFlags = ['--headless=new', '--no-first-run', '--disable-gpu', '--no-default-browser-check', `--lang=${locale}`, `--accept-lang=${locale},${locale.split('-')[0]}`];
   if (insecure) chromeFlags.push('--ignore-certificate-errors');
   const target = PSI_THROTTLING[strategy];
   const config = baseConfig(strategy, categories);
