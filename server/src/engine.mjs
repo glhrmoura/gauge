@@ -1,9 +1,24 @@
-import lighthouse from 'lighthouse';
-import desktopConfig from 'lighthouse/core/config/desktop-config.js';
 import * as chromeLauncher from 'chrome-launcher';
+import puppeteer from 'puppeteer-core';
+import mobileConfig from 'lighthouse/core/config/lr-mobile-config.js';
+import desktopConfig from 'lighthouse/core/config/lr-desktop-config.js';
+import { throttling as presets } from 'lighthouse/core/config/constants.js';
+import { navigationGather } from 'lighthouse/core/gather/navigation-runner.js';
+import { Runner } from 'lighthouse/core/runner.js';
+import { NetworkAnalysis } from 'lighthouse/core/computed/network-analysis.js';
+import { pageFunctions } from 'lighthouse/core/lib/page-functions.js';
 
 export const STRATEGIES = ['mobile', 'desktop'];
 export const CATEGORIES = ['performance', 'accessibility', 'best-practices', 'seo', 'agentic-browsing'];
+
+export const PSI_BENCHMARK_INDEX = 520;
+export const PSI_SKIPPED_AUDITS = ['modern-http-insight', 'bf-cache'];
+const PSI_THROTTLING = {
+  mobile: { ...presets.mobileSlow4G, cpuSlowdownMultiplier: 1.2 },
+  desktop: { ...presets.desktopDense4G },
+};
+const PSI_SERVER_RESPONSE_MS = 1;
+const LOCAL_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\]|[^/]+\.localhost|[^/]+\.test)(:\d+)?$/;
 
 export function normalizeCategory(value) {
   return String(value).trim().toLowerCase().replace(/_/g, '-');
@@ -22,25 +37,106 @@ export function runAudit(options) {
   return job;
 }
 
+function median(values) {
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+}
+
+async function measureBenchmark(port) {
+  const browser = await puppeteer.connect({ browserURL: `http://127.0.0.1:${port}`, defaultViewport: null });
+  try {
+    const page = await browser.newPage();
+    const values = [];
+    for (let i = 0; i < 3; i++) values.push(await page.evaluate(pageFunctions.computeBenchmarkIndex));
+    await page.close();
+    return median(values.filter((n) => n > 0));
+  } catch {
+    return null;
+  } finally {
+    await browser.disconnect();
+  }
+}
+
+export function hardwareSlowdown(benchmarkIndex) {
+  if (!benchmarkIndex) return 1;
+  return Math.max(1, Math.round((benchmarkIndex / PSI_BENCHMARK_INDEX) * 100) / 100);
+}
+
+function baseConfig(strategy, categories) {
+  const base = strategy === 'desktop' ? desktopConfig : mobileConfig;
+  return {
+    ...base,
+    settings: {
+      ...base.settings,
+      skipAudits: PSI_SKIPPED_AUDITS,
+      onlyCategories: categories.length ? categories : undefined,
+    },
+  };
+}
+
+async function psiLanternData(devtoolsLog) {
+  const analysis = await NetworkAnalysis.request(devtoolsLog, { computedCache: new Map() });
+  const data = { additionalRttByOrigin: {}, serverResponseTimeByOrigin: {} };
+  const origins = new Set([...analysis.additionalRttByOrigin.keys(), ...analysis.serverResponseTimeByOrigin.keys()]);
+  for (const origin of origins) {
+    if (!origin.startsWith('http')) continue;
+    const observed = analysis.serverResponseTimeByOrigin.get(origin);
+    data.additionalRttByOrigin[origin] = 0;
+    data.serverResponseTimeByOrigin[origin] = LOCAL_ORIGIN.test(origin) && observed !== undefined ? observed : PSI_SERVER_RESPONSE_MS;
+  }
+  return data;
+}
+
 async function execute({ url, strategy = 'mobile', categories = [], locale = 'en-US', throttling = 'simulate', insecure = false, cpuSlowdown }) {
   const chromeFlags = ['--headless=new', '--no-first-run', '--disable-gpu', '--no-default-browser-check'];
   if (insecure) chromeFlags.push('--ignore-certificate-errors');
+  const target = PSI_THROTTLING[strategy];
+  const config = baseConfig(strategy, categories);
+
   const chrome = await chromeLauncher.launch({ chromeFlags });
+  let gathered;
+  let benchmark;
+  let hardware;
   try {
-    const flags = {
-      port: chrome.port,
-      output: 'json',
-      logLevel: 'error',
-      locale,
-      throttlingMethod: throttling,
-      ...(cpuSlowdown ? { throttling: { cpuSlowdownMultiplier: cpuSlowdown } } : {}),
-      onlyCategories: categories.length ? categories : undefined,
-    };
-    const config = strategy === 'desktop' ? desktopConfig : undefined;
-    const result = await lighthouse(url, flags, config);
-    if (!result?.lhr) throw new Error('Lighthouse returned no result');
-    return result.lhr;
+    benchmark = await measureBenchmark(chrome.port);
+    hardware = cpuSlowdown ?? hardwareSlowdown(benchmark);
+    const gatherThrottling =
+      throttling === 'devtools'
+        ? { ...target, cpuSlowdownMultiplier: Math.round(hardware * target.cpuSlowdownMultiplier * 100) / 100 }
+        : { ...target, requestLatencyMs: 0, downloadThroughputKbps: 0, uploadThroughputKbps: 0, cpuSlowdownMultiplier: hardware };
+    config.settings = { ...config.settings, throttlingMethod: 'devtools', throttling: gatherThrottling };
+    gathered = await navigationGather(undefined, url, {
+      config,
+      flags: { port: chrome.port, output: 'json', logLevel: 'error', locale },
+    });
   } finally {
     await chrome.kill();
   }
+
+  const { artifacts, runnerOptions } = gathered;
+  if (throttling !== 'devtools') {
+    const settings = {
+      ...runnerOptions.resolvedConfig.settings,
+      throttlingMethod: 'simulate',
+      throttling: { ...target },
+      precomputedLanternData: artifacts.DevtoolsLog ? await psiLanternData(artifacts.DevtoolsLog) : undefined,
+    };
+    runnerOptions.resolvedConfig.settings = settings;
+    artifacts.settings = settings;
+    runnerOptions.computedCache = new Map();
+  }
+
+  const result = await Runner.audit(artifacts, runnerOptions);
+  if (!result?.lhr) throw new Error('Lighthouse returned no result');
+  const lhr = result.lhr;
+  delete lhr.configSettings.precomputedLanternData;
+  lhr.environment.benchmarkIndex = Math.round((artifacts.BenchmarkIndex / hardware) * 2) / 2;
+  lhr.gauge = {
+    localBenchmarkIndex: benchmark,
+    psiBenchmarkIndex: PSI_BENCHMARK_INDEX,
+    hardwareSlowdown: hardware,
+    gatherThrottling: config.settings.throttling,
+  };
+  return lhr;
 }

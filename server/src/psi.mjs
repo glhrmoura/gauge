@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto';
 
+function withoutCalibration(lhr) {
+  const { gauge, ...rest } = lhr;
+  return rest;
+}
+
 export function buildResult(lhr, requestedUrl) {
   return {
     captchaResult: 'CAPTCHA_NOT_NEEDED',
@@ -7,10 +12,10 @@ export function buildResult(lhr, requestedUrl) {
     id: lhr.finalDisplayedUrl || requestedUrl,
     loadingExperience: null,
     originLoadingExperience: null,
-    lighthouseResult: lhr,
+    lighthouseResult: withoutCalibration(lhr),
     analysisUTCTimestamp: new Date().toISOString(),
     version: { major: 1, minor: 0 },
-    gauge: { runId: randomUUID(), engine: 'local-lighthouse' },
+    gauge: { runId: randomUUID(), engine: 'local-lighthouse', calibration: lhr.gauge },
   };
 }
 

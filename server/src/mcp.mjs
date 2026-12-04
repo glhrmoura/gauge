@@ -47,6 +47,7 @@ function digest(lhr, reportPath) {
     url: summary.url,
     strategy: summary.formFactor,
     throttling: lhr.configSettings.throttlingMethod,
+    calibration: lhr.gauge,
     lighthouseVersion: lhr.lighthouseVersion,
     scores: summary.categories,
     metrics: Object.fromEntries(Object.entries(summary.metrics).map(([id, m]) => [id, { value: m.display, score: m.score }])),
@@ -75,7 +76,7 @@ server.registerTool(
   {
     title: 'Run PageSpeed locally',
     description:
-      'Runs Lighthouse in headless Chrome on this Mac with the same settings as PageSpeed Insights (mobile: Moto G Power on slow 4G with simulated throttling; desktop: desktop preset). Works for localhost, staging and public URLs. Returns 0-100 scores per category, Core Web Vitals and the failing audits, plus the path of the full PageSpeed v5 JSON report. A run takes about 10-40 s per strategy.',
+      'Runs Lighthouse 13.6.0 in headless Chrome on this Mac with the PageSpeed Insights (Lightrider) settings: mobile is a Moto G Power on simulated slow 4G with 1.2x CPU, desktop is dense 4G. The page is loaded with this Mac\'s CPU slowed down to the median PageSpeed Insights server (benchmark index ~520) and with datacenter-like network latency, so scores track what pagespeed.web.dev gives, which itself varies a few points between runs. Works for localhost, staging and public URLs. Returns 0-100 scores per category, Core Web Vitals and the failing audits, plus the path of the full PageSpeed v5 JSON report. A run takes about 10-40 s per strategy.',
     inputSchema: {
       url: z.string().describe('Page to test, e.g. http://localhost:3000/ or https://example.com'),
       strategy: z.enum(['mobile', 'desktop', 'both']).default('both').describe('Device to emulate'),
@@ -96,7 +97,7 @@ server.registerTool(
         .min(1)
         .max(20)
         .optional()
-        .describe('CPU slowdown multiplier; Lighthouse uses 4 on mobile, 8 approximates PageSpeed Insights hardware'),
+        .describe('Override the real CPU slowdown applied while loading the page; by default it is calibrated so this Mac matches PageSpeed Insights hardware (about 6x on Apple Silicon)'),
     },
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
