@@ -1,6 +1,6 @@
-APP := build/Gauge.app
+APP := build.noindex/Gauge.app
 CONTENTS := $(APP)/Contents
-ICONSET := build/AppIcon.iconset
+ICONSET := build.noindex/AppIcon.iconset
 
 .PHONY: app run install server clean icon
 
@@ -41,4 +41,4 @@ server: server/node_modules
 	cd server && node src/server.mjs
 
 clean:
-	rm -rf build .build
+	rm -rf build.noindex .build
