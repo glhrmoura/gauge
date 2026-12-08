@@ -29,6 +29,7 @@ struct GaugeApp: App {
                 .preferredColorScheme(.dark)
                 .task {
                     delegate.onTerminate = { [model] in MainActor.assumeIsolated { model.shutdown() } }
+                    await Permissions.requestAtLaunch()
                     await model.boot()
                 }
         }

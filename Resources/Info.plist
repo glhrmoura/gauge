@@ -19,9 +19,17 @@
 	<key>CFBundleVersion</key>
 	<string>1</string>
 	<key>LSMinimumSystemVersion</key>
-	<string>14.0</string>
+	<string>15.0</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Gauge runs Chrome and the local Lighthouse server, which may ask Finder and System Events for app details.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>Gauge's local Lighthouse server and Chrome may read files in Documents, such as local projects you audit.</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>Gauge's local Lighthouse server and Chrome may read files on the Desktop, such as local projects you audit.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Gauge's local Lighthouse server and Chrome may read files in Downloads.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>
