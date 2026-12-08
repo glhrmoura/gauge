@@ -40,7 +40,10 @@ export function normalizeStrategy(value) {
 let queue = Promise.resolve();
 
 export function runAudit(options) {
-  const job = queue.then(() => execute(options));
+  const job = queue.then(() => {
+    if (options.signal?.aborted) throw stopped();
+    return execute(options);
+  });
   queue = job.catch(() => {});
   return job;
 }
@@ -102,12 +105,32 @@ function chromeFlagsFor(locale, insecure) {
   return flags;
 }
 
+function stopped() {
+  const error = new Error('Stopped');
+  error.code = 'STOPPED';
+  return error;
+}
+
+async function killChrome(chrome) {
+  try {
+    await chrome.kill();
+  } catch {}
+}
+
+function watchAbort(signal, chrome) {
+  if (!signal) return () => {};
+  const kill = () => killChrome(chrome);
+  signal.addEventListener('abort', kill, { once: true });
+  return () => signal.removeEventListener('abort', kill);
+}
+
 function execute(options) {
   return options.profile === 'lighthouse' ? executeLighthouse(options) : executePageSpeed(options);
 }
 
-async function executeLighthouse({ url, strategy = 'mobile', categories = [], locale = 'en-US', throttling = 'simulate', insecure = false, cpuSlowdown }) {
+async function executeLighthouse({ url, strategy = 'mobile', categories = [], locale = 'en-US', throttling = 'simulate', insecure = false, cpuSlowdown, signal }) {
   const chrome = await chromeLauncher.launch({ chromeFlags: chromeFlagsFor(locale, insecure) });
+  const unwatch = watchAbort(signal, chrome);
   try {
     const flags = {
       port: chrome.port,
@@ -118,21 +141,26 @@ async function executeLighthouse({ url, strategy = 'mobile', categories = [], lo
       onlyCategories: categories.length ? categories : undefined,
       ...(cpuSlowdown ? { throttling: { cpuSlowdownMultiplier: cpuSlowdown } } : {}),
     };
-    const result = await lighthouse(url, flags, strategy === 'desktop' ? lighthouseDesktopConfig : undefined);
+    const result = await lighthouse(url, flags, strategy === 'desktop' ? lighthouseDesktopConfig : undefined).catch((error) => {
+      throw signal?.aborted ? stopped() : error;
+    });
+    if (signal?.aborted) throw stopped();
     if (!result?.lhr) throw new Error('Lighthouse returned no result');
     result.lhr.gauge = { profile: 'lighthouse' };
     return result.lhr;
   } finally {
-    await chrome.kill();
+    unwatch();
+    await killChrome(chrome);
   }
 }
 
-async function executePageSpeed({ url, strategy = 'mobile', categories = [], locale = 'en-US', throttling = 'simulate', insecure = false, cpuSlowdown }) {
+async function executePageSpeed({ url, strategy = 'mobile', categories = [], locale = 'en-US', throttling = 'simulate', insecure = false, cpuSlowdown, signal }) {
   const chromeFlags = chromeFlagsFor(locale, insecure);
   const target = PSI_THROTTLING[strategy];
   const config = baseConfig(strategy, categories);
 
   const chrome = await chromeLauncher.launch({ chromeFlags });
+  const unwatch = watchAbort(signal, chrome);
   let gathered;
   let benchmark;
   let hardware;
@@ -148,9 +176,13 @@ async function executePageSpeed({ url, strategy = 'mobile', categories = [], loc
       config,
       flags: { port: chrome.port, output: 'json', logLevel: 'error', locale },
     });
+  } catch (error) {
+    throw signal?.aborted ? stopped() : error;
   } finally {
-    await chrome.kill();
+    unwatch();
+    await killChrome(chrome);
   }
+  if (signal?.aborted) throw stopped();
 
   const { artifacts, runnerOptions } = gathered;
   if (throttling !== 'devtools') {

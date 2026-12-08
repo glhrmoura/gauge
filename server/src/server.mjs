@@ -59,8 +59,12 @@ async function handle(req, res) {
   if (request.error) return send(res, 400, request.error);
   const started = Date.now();
   console.log(`[gauge] ${request.profile} ${request.strategy} ${request.url} ${request.categories.join(',')}`);
+  const controller = new AbortController();
+  res.on('close', () => {
+    if (!res.writableEnded) controller.abort();
+  });
   try {
-    const lhr = await runAudit(request);
+    const lhr = await runAudit({ ...request, signal: controller.signal });
     if (lhr.runtimeError) {
       return send(res, 500, buildError(500, `Lighthouse returned error: ${lhr.runtimeError.code}. ${lhr.runtimeError.message}`, 'lighthouseError'));
     }
@@ -68,6 +72,10 @@ async function handle(req, res) {
     console.log(`[gauge] done in ${((Date.now() - started) / 1000).toFixed(1)}s`, JSON.stringify(summarize(lhr).categories));
     return send(res, 200, searchParams.get('summary') === '1' ? summarize(lhr) : body);
   } catch (error) {
+    if (error.code === 'STOPPED') {
+      console.log(`[gauge] stopped after ${((Date.now() - started) / 1000).toFixed(1)}s`);
+      return;
+    }
     console.error('[gauge] failed', error);
     return send(res, 500, buildError(500, `Lighthouse returned error: ${error.message}`, 'lighthouseError'));
   }
