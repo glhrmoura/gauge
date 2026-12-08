@@ -1,5 +1,7 @@
 import * as chromeLauncher from 'chrome-launcher';
 import puppeteer from 'puppeteer-core';
+import lighthouse from 'lighthouse';
+import lighthouseDesktopConfig from 'lighthouse/core/config/desktop-config.js';
 import mobileConfig from 'lighthouse/core/config/lr-mobile-config.js';
 import desktopConfig from 'lighthouse/core/config/lr-desktop-config.js';
 import { throttling as presets } from 'lighthouse/core/config/constants.js';
@@ -9,6 +11,7 @@ import { NetworkAnalysis } from 'lighthouse/core/computed/network-analysis.js';
 import { pageFunctions } from 'lighthouse/core/lib/page-functions.js';
 
 export const STRATEGIES = ['mobile', 'desktop'];
+export const PROFILES = ['pagespeed', 'lighthouse'];
 export const CATEGORIES = ['performance', 'accessibility', 'best-practices', 'seo', 'agentic-browsing'];
 
 export const PSI_BENCHMARK_INDEX = 520;
@@ -22,6 +25,11 @@ const LOCAL_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\]|[^/]+\.localho
 
 export function normalizeCategory(value) {
   return String(value).trim().toLowerCase().replace(/_/g, '-');
+}
+
+export function normalizeProfile(value) {
+  const profile = String(value || 'pagespeed').trim().toLowerCase();
+  return PROFILES.includes(profile) ? profile : null;
 }
 
 export function normalizeStrategy(value) {
@@ -88,9 +96,39 @@ async function psiLanternData(devtoolsLog) {
   return data;
 }
 
-async function execute({ url, strategy = 'mobile', categories = [], locale = 'en-US', throttling = 'simulate', insecure = false, cpuSlowdown }) {
-  const chromeFlags = ['--headless=new', '--no-first-run', '--disable-gpu', '--no-default-browser-check', `--lang=${locale}`, `--accept-lang=${locale},${locale.split('-')[0]}`];
-  if (insecure) chromeFlags.push('--ignore-certificate-errors');
+function chromeFlagsFor(locale, insecure) {
+  const flags = ['--headless=new', '--no-first-run', '--disable-gpu', '--no-default-browser-check', `--lang=${locale}`, `--accept-lang=${locale},${locale.split('-')[0]}`];
+  if (insecure) flags.push('--ignore-certificate-errors');
+  return flags;
+}
+
+function execute(options) {
+  return options.profile === 'lighthouse' ? executeLighthouse(options) : executePageSpeed(options);
+}
+
+async function executeLighthouse({ url, strategy = 'mobile', categories = [], locale = 'en-US', throttling = 'simulate', insecure = false, cpuSlowdown }) {
+  const chrome = await chromeLauncher.launch({ chromeFlags: chromeFlagsFor(locale, insecure) });
+  try {
+    const flags = {
+      port: chrome.port,
+      output: 'json',
+      logLevel: 'error',
+      locale,
+      throttlingMethod: throttling,
+      onlyCategories: categories.length ? categories : undefined,
+      ...(cpuSlowdown ? { throttling: { cpuSlowdownMultiplier: cpuSlowdown } } : {}),
+    };
+    const result = await lighthouse(url, flags, strategy === 'desktop' ? lighthouseDesktopConfig : undefined);
+    if (!result?.lhr) throw new Error('Lighthouse returned no result');
+    result.lhr.gauge = { profile: 'lighthouse' };
+    return result.lhr;
+  } finally {
+    await chrome.kill();
+  }
+}
+
+async function executePageSpeed({ url, strategy = 'mobile', categories = [], locale = 'en-US', throttling = 'simulate', insecure = false, cpuSlowdown }) {
+  const chromeFlags = chromeFlagsFor(locale, insecure);
   const target = PSI_THROTTLING[strategy];
   const config = baseConfig(strategy, categories);
 
@@ -133,6 +171,7 @@ async function execute({ url, strategy = 'mobile', categories = [], locale = 'en
   delete lhr.configSettings.precomputedLanternData;
   lhr.environment.benchmarkIndex = Math.round((artifacts.BenchmarkIndex / hardware) * 2) / 2;
   lhr.gauge = {
+    profile: 'pagespeed',
     localBenchmarkIndex: benchmark,
     psiBenchmarkIndex: PSI_BENCHMARK_INDEX,
     hardwareSlowdown: hardware,

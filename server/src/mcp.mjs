@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
-import { runAudit, CATEGORIES } from './engine.mjs';
+import { runAudit, CATEGORIES, PROFILES } from './engine.mjs';
 import { buildResult, summarize } from './psi.mjs';
 
 const REPORTS = process.env.GAUGE_REPORTS || join(homedir(), 'Library', 'Caches', 'Gauge', 'reports');
@@ -45,6 +45,7 @@ function digest(lhr, reportPath) {
     : undefined;
   return {
     url: summary.url,
+    profile: lhr.gauge?.profile,
     strategy: summary.formFactor,
     throttling: lhr.configSettings.throttlingMethod,
     calibration: lhr.gauge,
@@ -76,10 +77,14 @@ server.registerTool(
   {
     title: 'Run PageSpeed locally',
     description:
-      'Runs Lighthouse 13.6.0 in headless Chrome on this Mac with the PageSpeed Insights (Lightrider) settings: mobile is a Moto G Power on simulated slow 4G with 1.2x CPU, desktop is dense 4G. The page is loaded with this Mac\'s CPU slowed down to the median PageSpeed Insights server (benchmark index ~520) and with datacenter-like network latency, so scores track what pagespeed.web.dev gives, which itself varies a few points between runs. Works for localhost, staging and public URLs. Returns 0-100 scores per category, Core Web Vitals and the failing audits, plus the path of the full PageSpeed v5 JSON report. A run takes about 10-40 s per strategy.',
+      'Runs Lighthouse 13.6.0 in headless Chrome on this Mac with the PageSpeed Insights (Lightrider) settings: mobile is a Moto G Power on simulated slow 4G with 1.2x CPU, desktop is dense 4G. The page is loaded with this Mac\'s CPU slowed down to the median PageSpeed Insights server (benchmark index ~520) and with datacenter-like network latency, so scores track what pagespeed.web.dev gives, which itself varies a few points between runs. With profile "lighthouse" it runs stock Lighthouse instead (default mobile config with 4x CPU, or the desktop preset), like Chrome DevTools. Works for localhost, staging and public URLs. Returns 0-100 scores per category, Core Web Vitals and the failing audits, plus the path of the full PageSpeed v5 JSON report. A run takes about 10-40 s per strategy and profile.',
     inputSchema: {
       url: z.string().describe('Page to test, e.g. http://localhost:3000/ or https://example.com'),
       strategy: z.enum(['mobile', 'desktop', 'both']).default('both').describe('Device to emulate'),
+      profile: z
+        .enum([...PROFILES, 'both'])
+        .default('pagespeed')
+        .describe('pagespeed reproduces pagespeed.web.dev (calibrated to its servers); lighthouse is stock Lighthouse with its default settings, like the Lighthouse panel in Chrome DevTools or the lighthouse CLI on this Mac; both runs each'),
       categories: z
         .array(z.enum(CATEGORIES))
         .optional()
@@ -101,7 +106,7 @@ server.registerTool(
     },
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
-  async ({ url, strategy, categories, throttling, ignoreCertificateErrors, cpuSlowdown }) => {
+  async ({ url, strategy, profile, categories, throttling, ignoreCertificateErrors, cpuSlowdown }) => {
     let parsed;
     try {
       parsed = new URL(url.includes('://') ? url : `http://${url}`);
@@ -111,28 +116,30 @@ server.registerTool(
     if (!['http:', 'https:'].includes(parsed.protocol)) return failure('Only http and https URLs are supported');
     const target = parsed.toString();
     const strategies = strategy === 'both' ? ['mobile', 'desktop'] : [strategy];
+    const profiles = profile === 'both' ? PROFILES : [profile];
     const runId = randomUUID().slice(0, 8);
     await mkdir(REPORTS, { recursive: true });
     const results = [];
-    for (const item of strategies) {
+    for (const mode of profiles) for (const item of strategies) {
       try {
         const lhr = await runAudit({
           url: target,
           strategy: item,
+          profile: mode,
           categories: categories?.length ? categories : CATEGORIES,
           throttling,
           insecure: ignoreCertificateErrors,
           cpuSlowdown,
         });
         if (lhr.runtimeError) {
-          results.push({ strategy: item, error: `${lhr.runtimeError.code}: ${lhr.runtimeError.message}` });
+          results.push({ profile: mode, strategy: item, error: `${lhr.runtimeError.code}: ${lhr.runtimeError.message}` });
           continue;
         }
-        const reportPath = join(REPORTS, `${runId}-${item}.json`);
+        const reportPath = join(REPORTS, `${runId}-${mode}-${item}.json`);
         await writeFile(reportPath, JSON.stringify(buildResult(lhr, target)));
         results.push(digest(lhr, reportPath));
       } catch (error) {
-        results.push({ strategy: item, error: error.message });
+        results.push({ profile: mode, strategy: item, error: error.message });
       }
     }
     const allFailed = results.every((r) => r.error);

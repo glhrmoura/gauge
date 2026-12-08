@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 import { writeFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
-import { runAudit, normalizeCategory, CATEGORIES } from './engine.mjs';
+import { runAudit, normalizeCategory, normalizeProfile, CATEGORIES } from './engine.mjs';
 import { buildResult, summarize } from './psi.mjs';
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
     strategy: { type: 'string', default: 'both' },
+    profile: { type: 'string', default: 'pagespeed' },
     category: { type: 'string', multiple: true },
     json: { type: 'string' },
     min: { type: 'string' },
@@ -16,7 +17,13 @@ const { values, positionals } = parseArgs({
 
 const url = positionals[0];
 if (!url) {
-  console.error('usage: gauge <url> [--strategy mobile|desktop|both] [--category performance ...] [--json out.json] [--min 90]');
+  console.error('usage: gauge <url> [--strategy mobile|desktop|both] [--profile pagespeed|lighthouse] [--category performance ...] [--json out.json] [--min 90]');
+  process.exit(2);
+}
+
+const profile = normalizeProfile(values.profile);
+if (!profile) {
+  console.error('--profile must be pagespeed or lighthouse');
   process.exit(2);
 }
 
@@ -27,10 +34,10 @@ const results = {};
 let failed = false;
 
 for (const strategy of strategies) {
-  const lhr = await runAudit({ url, strategy, categories });
+  const lhr = await runAudit({ url, strategy, categories, profile });
   results[strategy] = buildResult(lhr, url);
   const summary = summarize(lhr);
-  console.log(`\n${strategy.toUpperCase()}  ${summary.url}`);
+  console.log(`\n${profile.toUpperCase()} ${strategy.toUpperCase()}  ${summary.url}`);
   for (const [id, score] of Object.entries(summary.categories)) {
     const flag = min !== null && score !== null && score < min ? '  <' : '';
     if (flag) failed = true;

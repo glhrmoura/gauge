@@ -1,5 +1,5 @@
 import http from 'node:http';
-import { runAudit, normalizeCategory, normalizeStrategy, CATEGORIES } from './engine.mjs';
+import { runAudit, normalizeCategory, normalizeProfile, normalizeStrategy, CATEGORIES } from './engine.mjs';
 import { buildResult, buildError, summarize } from './psi.mjs';
 
 const HOST = '127.0.0.1';
@@ -32,7 +32,9 @@ function parseRequest(searchParams) {
   const categories = requested.length ? requested : ['performance'];
   const unknown = categories.find((c) => !CATEGORIES.includes(c));
   if (unknown) return { error: buildError(400, `Unknown category: ${unknown}`) };
-  return { url: parsed.toString(), strategy, categories, locale: searchParams.get('locale') || 'en-US' };
+  const profile = normalizeProfile(searchParams.get('profile'));
+  if (!profile) return { error: buildError(400, 'profile must be pagespeed or lighthouse') };
+  return { url: parsed.toString(), strategy, categories, profile, locale: searchParams.get('locale') || 'en-US' };
 }
 
 async function runGoogle(searchParams, res) {
@@ -56,7 +58,7 @@ async function handle(req, res) {
   const request = parseRequest(searchParams);
   if (request.error) return send(res, 400, request.error);
   const started = Date.now();
-  console.log(`[gauge] ${request.strategy} ${request.url} ${request.categories.join(',')}`);
+  console.log(`[gauge] ${request.profile} ${request.strategy} ${request.url} ${request.categories.join(',')}`);
   try {
     const lhr = await runAudit(request);
     if (lhr.runtimeError) {
