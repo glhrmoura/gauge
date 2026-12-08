@@ -2,6 +2,8 @@ import SwiftUI
 
 enum Theme {
     static let brand = Color(red: 0.05, green: 0.81, blue: 0.42)
+    static let brandDeep = Color(red: 0.03, green: 0.6, blue: 0.31)
+    static let poorDeep = Color(red: 0.8, green: 0.25, blue: 0.22)
     static let good = Color(red: 0.05, green: 0.81, blue: 0.42)
     static let average = Color(red: 1.0, green: 0.66, blue: 0.13)
     static let poor = Color(red: 1.0, green: 0.36, blue: 0.31)
@@ -81,38 +83,59 @@ struct HoverLift: ViewModifier {
 
 struct PointerCursor: ViewModifier {
     func body(content: Content) -> some View {
-        content.onContinuousHover { phase in
-            switch phase {
-            case .active: NSCursor.pointingHand.set()
-            case .ended: NSCursor.arrow.set()
+        content.pointerStyle(.link)
+    }
+}
+
+struct ShapeHover<S: Shape>: ViewModifier {
+    let shape: S
+    @Binding var hovering: Bool
+    @Environment(\.isEnabled) private var enabled
+    @State private var size: CGSize = .zero
+
+    func body(content: Content) -> some View {
+        content
+            .contentShape(shape)
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
+            .onContinuousHover { phase in
+                switch phase {
+                case .active(let point):
+                    let inside = shape.path(in: CGRect(origin: .zero, size: size)).contains(point)
+                    if inside != hovering { hovering = inside }
+                case .ended:
+                    if hovering { hovering = false }
+                }
             }
-        }
+            .pointerStyle(hovering && enabled ? .link : nil)
     }
 }
 
 extension View {
     func hoverLift() -> some View { modifier(HoverLift()) }
     func pointer() -> some View { modifier(PointerCursor()) }
+    func shapeHover<S: Shape>(_ shape: S, hovering: Binding<Bool>) -> some View { modifier(ShapeHover(shape: shape, hovering: hovering)) }
 }
 
 struct PrimaryButtonStyle: ButtonStyle {
+    var tint: Color = Theme.brandDeep
     @Environment(\.isEnabled) private var enabled
     @State private var hovering = false
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
+        ZStack {
+            configuration.label
             .font(.system(size: 14, weight: .bold, design: .rounded))
-            .foregroundStyle(enabled ? Color.black : Theme.ink)
+            .foregroundStyle(enabled ? Color.white : Theme.ink)
             .padding(.horizontal, 20)
             .frame(height: 44)
-            .background(Capsule().fill(enabled ? Theme.brand.opacity(hovering ? 1 : 0.92) : Theme.panel))
+            .background(Capsule().fill(enabled ? (hovering ? tint.opacity(0.88) : tint) : Theme.panel))
             .overlay(Capsule().strokeBorder(enabled ? .clear : Theme.line))
             .offset(y: hovering && enabled ? -1 : 0)
             .scaleEffect(configuration.isPressed ? 0.96 : 1)
             .animation(.spring(response: 0.22, dampingFraction: 0.7), value: configuration.isPressed)
             .animation(.easeOut(duration: 0.15), value: hovering)
-            .onHover { hovering = $0 }
-            .pointer()
+        }
+        .shapeHover(Capsule(), hovering: $hovering)
     }
 }
 
@@ -121,7 +144,8 @@ struct ChipButtonStyle: ButtonStyle {
     @State private var hovering = false
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
+        ZStack {
+            configuration.label
             .font(.system(size: 12, weight: .semibold))
             .foregroundStyle(Theme.ink.opacity(hovering ? 1 : 0.88))
             .padding(.horizontal, 14)
@@ -138,8 +162,8 @@ struct ChipButtonStyle: ButtonStyle {
             .scaleEffect(configuration.isPressed ? 0.96 : 1)
             .animation(.spring(response: 0.22, dampingFraction: 0.7), value: configuration.isPressed)
             .animation(.easeOut(duration: 0.15), value: hovering)
-            .onHover { hovering = $0 }
-            .pointer()
+        }
+        .shapeHover(RoundedRectangle(cornerRadius: Theme.radiusSmall, style: .continuous), hovering: $hovering)
     }
 }
 

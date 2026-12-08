@@ -162,29 +162,64 @@ struct ProfileToggle: View {
     var body: some View {
         HStack(spacing: 2) {
             ForEach(Profile.allCases) { item in
-                let on = model.profiles.contains(item)
-                Button {
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { model.toggle(item) }
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: on ? "checkmark" : "plus")
-                            .font(.system(size: 10, weight: .heavy))
-                        Text(item.title)
-                            .font(.system(size: 12, weight: .semibold, design: .rounded))
-                    }
-                    .foregroundStyle(on ? Color.black.opacity(0.85) : Theme.muted)
-                    .padding(.horizontal, 12)
-                    .frame(height: 32)
-                    .background(Capsule().fill(on ? Theme.ink : .clear))
-                    .contentShape(Capsule())
+                ProfileOption(profile: item, on: model.profiles.contains(item), alone: model.profiles.count == 1) {
+                    withAnimation(.easeOut(duration: 0.15)) { model.toggle(item) }
                 }
-                .buttonStyle(.plain)
-                .pointer()
-                .help(on && model.profiles.count == 1 ? "\(item.detail). Pick the other one too to run both in sequence." : item.detail)
             }
         }
         .padding(4)
         .background(Capsule().fill(Color.white.opacity(0.05)))
         .overlay(Capsule().strokeBorder(Theme.line))
+    }
+}
+
+struct ProfileOption: View {
+    let profile: Profile
+    let on: Bool
+    let alone: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    private var locked: Bool { on && alone }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                MiniSwitch(on: on, hovering: hovering && !locked)
+                Text(profile.title)
+                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    .foregroundStyle(on ? Theme.ink : Theme.muted)
+            }
+            .padding(.leading, 8)
+            .padding(.trailing, 12)
+            .frame(height: 32)
+            .background(Capsule().fill(Color.white.opacity(hovering && !locked ? 0.06 : 0)))
+            .opacity(locked ? 0.55 : 1)
+            .shapeHover(Capsule(), hovering: $hovering)
+        }
+        .buttonStyle(.plain)
+        .disabled(locked)
+        .help(locked ? "At least one profile must stay on. Turn on the other one to run both in sequence." : profile.detail)
+        .animation(.easeOut(duration: 0.15), value: hovering)
+        .animation(.easeOut(duration: 0.15), value: locked)
+    }
+}
+
+struct MiniSwitch: View {
+    let on: Bool
+    var hovering = false
+
+    var body: some View {
+        ZStack(alignment: on ? .trailing : .leading) {
+            Capsule()
+                .fill(on ? Theme.brandDeep : Color.white.opacity(hovering ? 0.22 : 0.15))
+            Circle()
+                .fill(Color.white)
+                .frame(width: 12, height: 12)
+                .shadow(color: .black.opacity(0.25), radius: 1, y: 0.5)
+                .padding(2)
+        }
+        .frame(width: 28, height: 16)
+        .animation(.spring(response: 0.25, dampingFraction: 0.8), value: on)
     }
 }

@@ -228,7 +228,33 @@ struct Analysis: Identifiable {
     let url: String
     let date: Date
     let profile: Profile
+    var batch = UUID()
     var started: Date?
     var reports: [Strategy: Report] = [:]
     var errors: [Strategy: String] = [:]
+
+    static let stoppedMessage = "Stopped before it finished."
+
+    func wasStopped(_ strategy: Strategy) -> Bool {
+        errors[strategy] == Self.stoppedMessage
+    }
+}
+
+struct RunGroup: Identifiable {
+    let id: UUID
+    var runs: [Analysis]
+
+    var first: Analysis { runs[0] }
+
+    static func grouping(_ history: [Analysis]) -> [RunGroup] {
+        var groups: [RunGroup] = []
+        for analysis in history {
+            if let last = groups.indices.last, groups[last].id == analysis.batch {
+                groups[last].runs.append(analysis)
+            } else {
+                groups.append(RunGroup(id: analysis.batch, runs: [analysis]))
+            }
+        }
+        return groups
+    }
 }

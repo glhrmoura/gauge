@@ -53,11 +53,11 @@ struct AnalysisView: View {
         } else if let error = analysis.errors[tab] {
             Panel {
                 HStack(spacing: 14) {
-                    Image(systemName: "exclamationmark.triangle.fill")
+                    Image(systemName: analysis.wasStopped(tab) ? "stop.circle.fill" : "exclamationmark.triangle.fill")
                         .font(.system(size: 22))
-                        .foregroundStyle(Theme.poor)
+                        .foregroundStyle(analysis.wasStopped(tab) ? Theme.muted : Theme.poor)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("\(tab.title) run failed")
+                        Text(analysis.wasStopped(tab) ? "\(tab.title) run stopped" : "\(tab.title) run failed")
                             .font(.headline)
                         Text(error)
                             .font(.callout)

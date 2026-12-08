@@ -11,6 +11,7 @@ final class AppModel {
     var history: [Analysis] = []
     var selectedID: Analysis.ID?
     var busy = false
+    private var runTask: Task<Void, Never>?
     var serverError: String?
     var serverReady = false
     var livePorts: Set<Int> = []
@@ -72,16 +73,34 @@ final class AppModel {
         guard let url = normalizedURL() else { return }
         urlText = url
         let date = Date()
-        let queue = orderedProfiles.map { Analysis(url: url, date: date, profile: $0) }
+        let batch = UUID()
+        let queue = orderedProfiles.map { Analysis(url: url, date: date, profile: $0, batch: batch) }
         guard let first = queue.first else { return }
         history.insert(contentsOf: queue, at: 0)
         selectedID = first.id
         busy = true
-        Task {
+        runTask = Task {
             for analysis in queue where history.contains(where: { $0.id == analysis.id }) {
+                if Task.isCancelled {
+                    markStopped(analysis.id)
+                    continue
+                }
                 await run(analysisID: analysis.id, url: url, profile: analysis.profile)
             }
             busy = false
+            runTask = nil
+        }
+    }
+
+    func stop() {
+        runTask?.cancel()
+    }
+
+    private func markStopped(_ id: Analysis.ID) {
+        update(id) { analysis in
+            for item in Strategy.allCases where analysis.reports[item] == nil && analysis.errors[item] == nil {
+                analysis.errors[item] = Analysis.stoppedMessage
+            }
         }
     }
 
@@ -89,6 +108,22 @@ final class AppModel {
         guard let index = history.firstIndex(where: { $0.id == analysis.id }) else { return }
         history.remove(at: index)
         if selectedID == analysis.id {
+            selectedID = history.indices.contains(index) ? history[index].id : history.last?.id
+        }
+    }
+
+    var groups: [RunGroup] { RunGroup.grouping(history) }
+
+    func group(of id: Analysis.ID?) -> UUID? {
+        history.first { $0.id == id }?.batch
+    }
+
+    func delete(_ group: RunGroup) {
+        let ids = Set(group.runs.map(\.id))
+        guard let index = history.firstIndex(where: { ids.contains($0.id) }) else { return }
+        let wasSelected = selectedID.map(ids.contains) ?? false
+        history.removeAll { ids.contains($0.id) }
+        if wasSelected {
             selectedID = history.indices.contains(index) ? history[index].id : history.last?.id
         }
     }
@@ -101,6 +136,12 @@ final class AppModel {
     func rerun(_ analysis: Analysis) {
         urlText = analysis.url
         profiles = [analysis.profile]
+        analyze()
+    }
+
+    func rerun(_ group: RunGroup) {
+        urlText = group.first.url
+        profiles = Set(group.runs.map(\.profile))
         analyze()
     }
 
@@ -129,13 +170,16 @@ final class AppModel {
         let order: [Strategy] = strategy == .mobile ? [.mobile, .desktop] : [.desktop, .mobile]
         update(analysisID) { $0.started = Date() }
         for item in order {
+            if Task.isCancelled { break }
             do {
                 let report = try await client.run(url: url, strategy: item, profile: profile)
                 update(analysisID) { $0.reports[item] = report }
             } catch {
+                if Task.isCancelled { break }
                 update(analysisID) { $0.errors[item] = error.localizedDescription }
             }
         }
+        if Task.isCancelled { markStopped(analysisID) }
     }
 
     private func update(_ id: Analysis.ID, _ change: (inout Analysis) -> Void) {
