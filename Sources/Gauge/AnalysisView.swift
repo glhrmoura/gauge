@@ -36,7 +36,7 @@ struct AnalysisView: View {
     }
 
     private var subtitle: String {
-        var parts = [analysis.date.formatted(date: .abbreviated, time: .shortened)]
+        var parts = [analysis.profile.title, analysis.date.formatted(date: .abbreviated, time: .shortened)]
         if let report = analysis.reports[tab] {
             parts.append("Lighthouse \(report.lighthouse.lighthouseVersion ?? "")")
             parts.append(String(format: "%.1f s", report.duration))
@@ -47,7 +47,7 @@ struct AnalysisView: View {
     @ViewBuilder
     private var content: some View {
         if let report = analysis.reports[tab] {
-            ReportView(report: report)
+            ReportView(report: report, profile: analysis.profile)
                 .id(report.id)
                 .transition(.opacity)
         } else if let error = analysis.errors[tab] {
@@ -67,7 +67,7 @@ struct AnalysisView: View {
                 }
             }
         } else {
-            RunningView(url: analysis.url, strategy: tab, started: analysis.date)
+            RunningView(url: analysis.url, strategy: tab, profile: analysis.profile, started: analysis.started)
         }
     }
 }
@@ -75,7 +75,8 @@ struct AnalysisView: View {
 struct RunningView: View {
     let url: String
     let strategy: Strategy
-    let started: Date
+    let profile: Profile
+    let started: Date?
     @State private var spin = false
 
     var body: some View {
@@ -94,11 +95,19 @@ struct RunningView: View {
                         .foregroundStyle(Theme.muted)
                 }
                 .frame(width: 96, height: 96)
-                Text("Running Lighthouse on \(strategy.title.lowercased())")
-                    .font(Theme.display(20))
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    Text("\(Int(context.date.timeIntervalSince(started))) s elapsed. A run takes 10 to 40 s.")
-                        .font(.system(size: 12).monospacedDigit())
+                if let started {
+                    Text("Running \(profile.title) on \(strategy.title.lowercased())")
+                        .font(Theme.display(20))
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        Text("\(Int(context.date.timeIntervalSince(started))) s elapsed. A run takes 10 to 40 s.")
+                            .font(.system(size: 12).monospacedDigit())
+                            .foregroundStyle(Theme.muted)
+                    }
+                } else {
+                    Text("\(profile.title) is queued")
+                        .font(Theme.display(20))
+                    Text("It starts as soon as the run before it finishes.")
+                        .font(.system(size: 12))
                         .foregroundStyle(Theme.muted)
                 }
             }
@@ -111,6 +120,7 @@ struct RunningView: View {
 struct ReportView: View {
     @Environment(AppModel.self) private var model
     let report: Report
+    let profile: Profile
     @State private var categoryID = "performance"
     @State private var copied = false
 
@@ -125,11 +135,12 @@ struct ReportView: View {
             }
 
             if categoryID == "performance" {
-                PerformanceOverview(report: report)
+                PerformanceOverview(report: report, profile: profile)
             }
 
             if let category = report.lighthouse.categories[categoryID] {
-                IssuesSection(report: report, category: category)
+                AuditsSection(report: report, category: category)
+                    .id(category.id)
             }
 
             HStack(spacing: 8) {
@@ -159,6 +170,13 @@ struct ReportView: View {
 
 struct PerformanceOverview: View {
     let report: Report
+    let profile: Profile
+
+    private var profileNote: String {
+        profile == .pagespeed
+            ? "Simulated throttling calibrated to the PageSpeed Insights servers. Values vary a little between runs."
+            : "Stock Lighthouse with simulated throttling, as in Chrome DevTools. Values vary a little between runs."
+    }
 
     var body: some View {
         let performance = report.lighthouse.categories["performance"]
@@ -170,7 +188,7 @@ struct PerformanceOverview: View {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("Performance")
                                 .font(Theme.display(28))
-                            Text("Simulated throttling, same settings as PageSpeed Insights. Values vary a little between runs.")
+                            Text(profileNote)
                                 .font(.system(size: 12))
                                 .foregroundStyle(Theme.muted)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -309,89 +327,3 @@ struct DeviceFrame: View {
     }
 }
 
-struct IssuesSection: View {
-    let report: Report
-    let category: LighthouseCategory
-
-    var body: some View {
-        let issues = report.issues(in: category)
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(issues.isEmpty ? "\(category.title): nothing to fix" : "\(category.title): \(issues.count) to fix")
-                    .font(Theme.display(20))
-                Spacer()
-                Label("\(report.passed(in: category)) passed", systemImage: "checkmark.circle.fill")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Theme.good)
-            }
-            if !issues.isEmpty {
-                VStack(spacing: 8) {
-                    ForEach(issues, id: \.id) { audit in
-                        IssueRow(audit: audit)
-                    }
-                }
-            }
-        }
-    }
-}
-
-struct IssueRow: View {
-    let audit: LighthouseAudit
-    @State private var expanded = false
-    @State private var hovering = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button {
-                withAnimation(.easeOut(duration: 0.2)) { expanded.toggle() }
-            } label: {
-                HStack(spacing: 10) {
-                    ScoreShape(score: audit.score)
-                    Text(audit.title)
-                        .font(.system(size: 13))
-                        .foregroundStyle(Theme.ink)
-                        .multilineTextAlignment(.leading)
-                    if let value = audit.displayValue {
-                        Text(value)
-                            .font(.system(size: 12, weight: .medium).monospacedDigit())
-                            .foregroundStyle(Theme.color(for: audit.score))
-                    }
-                    Spacer(minLength: 12)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Theme.faint)
-                        .rotationEffect(.degrees(expanded ? 180 : 0))
-                }
-                .padding(.horizontal, 16)
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-                .pointer()
-
-            if expanded {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(markdown(audit.description ?? ""))
-                        .font(.system(size: 12))
-                        .foregroundStyle(Theme.muted)
-                        .textSelection(.enabled)
-                    Text(audit.id)
-                        .font(Theme.mono(11))
-                        .foregroundStyle(Theme.faint)
-                        .textSelection(.enabled)
-                }
-                .padding(.horizontal, 35)
-                .padding(.bottom, 14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }
-        .background(Theme.panel.opacity(hovering || expanded ? 1 : 0.7), in: RoundedRectangle(cornerRadius: Theme.radiusSmall + 2, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Theme.radiusSmall + 2, style: .continuous).strokeBorder(Theme.line))
-        .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.15), value: hovering)
-    }
-
-    private func markdown(_ text: String) -> AttributedString {
-        (try? AttributedString(markdown: text)) ?? AttributedString(text)
-    }
-}

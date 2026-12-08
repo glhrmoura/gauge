@@ -99,36 +99,88 @@ struct CategoryTab: View {
     }
 }
 
-struct DeviceToggle: View {
-    @Binding var selection: Strategy
+struct PillToggle<Item: Identifiable & Hashable>: View {
+    let items: [Item]
+    @Binding var selection: Item
+    let title: (Item) -> String
+    var symbol: ((Item) -> String)? = nil
+    var help: ((Item) -> String)? = nil
+    var showsTitle = true
     @Namespace private var namespace
 
     var body: some View {
         HStack(spacing: 2) {
-            ForEach(Strategy.allCases) { item in
+            ForEach(items) { item in
                 Button {
                     withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { selection = item }
                 } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: item.symbol)
-                            .font(.system(size: 12, weight: .semibold))
-                        Text(item.title)
-                            .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        if let symbol {
+                            Image(systemName: symbol(item))
+                                .font(.system(size: 12, weight: .semibold))
+                        }
+                        if showsTitle {
+                            Text(title(item))
+                                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        }
                     }
                     .foregroundStyle(selection == item ? Color.black.opacity(0.85) : Theme.muted)
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, showsTitle ? 12 : 11)
                     .frame(height: 32)
                     .background {
                         if selection == item {
                             Capsule()
                                 .fill(Theme.ink)
-                                .matchedGeometryEffect(id: "device", in: namespace)
+                                .matchedGeometryEffect(id: "selection", in: namespace)
                         }
                     }
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .pointer()
+                .help(help?(item) ?? title(item))
+            }
+        }
+        .padding(4)
+        .background(Capsule().fill(Color.white.opacity(0.05)))
+        .overlay(Capsule().strokeBorder(Theme.line))
+    }
+}
+
+struct DeviceToggle: View {
+    @Binding var selection: Strategy
+    var compact = false
+
+    var body: some View {
+        PillToggle(items: Strategy.allCases, selection: $selection, title: \.title, symbol: \.symbol, showsTitle: !compact)
+    }
+}
+
+struct ProfileToggle: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(Profile.allCases) { item in
+                let on = model.profiles.contains(item)
+                Button {
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { model.toggle(item) }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: on ? "checkmark" : "plus")
+                            .font(.system(size: 10, weight: .heavy))
+                        Text(item.title)
+                            .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    }
+                    .foregroundStyle(on ? Color.black.opacity(0.85) : Theme.muted)
+                    .padding(.horizontal, 12)
+                    .frame(height: 32)
+                    .background(Capsule().fill(on ? Theme.ink : .clear))
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .pointer()
+                .help(on && model.profiles.count == 1 ? "\(item.detail). Pick the other one too to run both in sequence." : item.detail)
             }
         }
         .padding(4)

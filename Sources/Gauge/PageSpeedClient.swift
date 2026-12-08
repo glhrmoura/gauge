@@ -10,18 +10,19 @@ struct PageSpeedClient {
         return URLSession(configuration: configuration)
     }()
 
-    static func endpoint(for url: String, strategy: Strategy) -> URL {
+    static func endpoint(for url: String, strategy: Strategy, profile: Profile) -> URL {
         var components = URLComponents(url: ServerController.baseURL.appendingPathComponent("pagespeedonline/v5/runPagespeed"), resolvingAgainstBaseURL: false)!
         components.queryItems = [
             URLQueryItem(name: "url", value: url),
             URLQueryItem(name: "strategy", value: strategy.rawValue.uppercased()),
+            URLQueryItem(name: "profile", value: profile.rawValue),
         ] + categories.map { URLQueryItem(name: "category", value: $0) }
         return components.url!
     }
 
-    func run(url: String, strategy: Strategy) async throws -> Report {
+    func run(url: String, strategy: Strategy, profile: Profile) async throws -> Report {
         let started = Date()
-        let (data, response) = try await session.data(from: Self.endpoint(for: url, strategy: strategy))
+        let (data, response) = try await session.data(from: Self.endpoint(for: url, strategy: strategy, profile: profile))
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard status == 200 else {
             let message = (try? JSONDecoder().decode(PageSpeedError.self, from: data))?.error.message

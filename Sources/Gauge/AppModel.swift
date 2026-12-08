@@ -7,9 +7,10 @@ import Observation
 final class AppModel {
     var urlText = "http://localhost:3000"
     var strategy: Strategy = .mobile
+    var profiles: Set<Profile> = [.pagespeed]
     var history: [Analysis] = []
     var selectedID: Analysis.ID?
-    var running: Set<Strategy> = []
+    var busy = false
     var serverError: String?
     var serverReady = false
     var livePorts: Set<Int> = []
@@ -23,7 +24,17 @@ final class AppModel {
         history.first { $0.id == selectedID }
     }
 
-    var isRunning: Bool { !running.isEmpty }
+    var isRunning: Bool { busy }
+
+    var orderedProfiles: [Profile] { Profile.allCases.filter { profiles.contains($0) } }
+
+    func toggle(_ profile: Profile) {
+        if profiles.contains(profile) {
+            if profiles.count > 1 { profiles.remove(profile) }
+        } else {
+            profiles.insert(profile)
+        }
+    }
 
     func boot() async {
         do {
@@ -60,21 +71,43 @@ final class AppModel {
     func analyze() {
         guard let url = normalizedURL() else { return }
         urlText = url
-        let analysis = Analysis(url: url, date: Date())
-        history.insert(analysis, at: 0)
-        selectedID = analysis.id
-        Task { await run(analysisID: analysis.id, url: url) }
+        let date = Date()
+        let queue = orderedProfiles.map { Analysis(url: url, date: date, profile: $0) }
+        guard let first = queue.first else { return }
+        history.insert(contentsOf: queue, at: 0)
+        selectedID = first.id
+        busy = true
+        Task {
+            for analysis in queue where history.contains(where: { $0.id == analysis.id }) {
+                await run(analysisID: analysis.id, url: url, profile: analysis.profile)
+            }
+            busy = false
+        }
+    }
+
+    func delete(_ analysis: Analysis) {
+        guard let index = history.firstIndex(where: { $0.id == analysis.id }) else { return }
+        history.remove(at: index)
+        if selectedID == analysis.id {
+            selectedID = history.indices.contains(index) ? history[index].id : history.last?.id
+        }
+    }
+
+    func clearHistory() {
+        history.removeAll()
+        selectedID = nil
     }
 
     func rerun(_ analysis: Analysis) {
         urlText = analysis.url
+        profiles = [analysis.profile]
         analyze()
     }
 
     func copyEndpoint() {
         guard let url = normalizedURL() ?? selected?.url else { return }
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(PageSpeedClient.endpoint(for: url, strategy: strategy).absoluteString, forType: .string)
+        NSPasteboard.general.setString(PageSpeedClient.endpoint(for: url, strategy: strategy, profile: selected?.profile ?? orderedProfiles.first ?? .pagespeed).absoluteString, forType: .string)
     }
 
     func copyJSON(_ report: Report) {
@@ -85,24 +118,23 @@ final class AppModel {
     func exportJSON(_ report: Report) {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.json]
-        panel.nameFieldStringValue = "pagespeed-\(report.strategy.rawValue).json"
+        panel.nameFieldStringValue = "\(selected?.profile.rawValue ?? "pagespeed")-\(report.strategy.rawValue).json"
         guard panel.runModal() == .OK, let destination = panel.url else { return }
         try? report.raw.write(to: destination)
     }
 
-    private func run(analysisID: Analysis.ID, url: String) async {
+    private func run(analysisID: Analysis.ID, url: String, profile: Profile) async {
         if !serverReady { await boot() }
         guard serverReady else { return }
         let order: [Strategy] = strategy == .mobile ? [.mobile, .desktop] : [.desktop, .mobile]
-        running = Set(order)
+        update(analysisID) { $0.started = Date() }
         for item in order {
             do {
-                let report = try await client.run(url: url, strategy: item)
+                let report = try await client.run(url: url, strategy: item, profile: profile)
                 update(analysisID) { $0.reports[item] = report }
             } catch {
                 update(analysisID) { $0.errors[item] = error.localizedDescription }
             }
-            running.remove(item)
         }
     }
 

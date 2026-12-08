@@ -38,6 +38,7 @@ struct ContentView: View {
 
 struct Rail: View {
     @Environment(AppModel.self) private var model
+    @State private var confirmingClear = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -52,11 +53,24 @@ struct Rail: View {
 
             HStack {
                 Eyebrow(text: "Runs")
-                Spacer()
                 if !model.history.isEmpty {
                     Text("\(model.history.count)")
                         .font(Theme.mono(10, .semibold))
                         .foregroundStyle(Theme.faint)
+                }
+                Spacer()
+                if !model.history.isEmpty {
+                    Button("Clear all") { confirmingClear = true }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Theme.muted)
+                        .pointer()
+                        .help("Delete every run")
+                        .confirmationDialog("Delete all \(model.history.count) runs?", isPresented: $confirmingClear) {
+                            Button("Delete All", role: .destructive) { model.clearHistory() }
+                        } message: {
+                            Text("The reports saved on disk by the API and MCP are kept.")
+                        }
                 }
             }
             .padding(.horizontal, 20)
@@ -81,9 +95,13 @@ struct Rail: View {
                         ForEach(model.history) { analysis in
                             RunCard(analysis: analysis, selected: model.selectedID == analysis.id) {
                                 model.selectedID = analysis.id
+                            } onDelete: {
+                                withAnimation(.easeOut(duration: 0.2)) { model.delete(analysis) }
                             }
                             .contextMenu {
                                 Button("Run Again") { model.rerun(analysis) }
+                                Divider()
+                                Button("Delete Run", role: .destructive) { model.delete(analysis) }
                             }
                         }
                     }
@@ -125,6 +143,7 @@ struct RunCard: View {
     let analysis: Analysis
     let selected: Bool
     let action: () -> Void
+    let onDelete: () -> Void
     @State private var hovering = false
 
     var body: some View {
@@ -139,12 +158,34 @@ struct RunCard: View {
                         Text(analysis.date, style: .time)
                             .font(.system(size: 11).monospacedDigit())
                             .foregroundStyle(Theme.faint)
+                            .opacity(hovering ? 0 : 1)
+                            .overlay(alignment: .trailing) {
+                                if hovering {
+                                    Button(action: onDelete) {
+                                        Image(systemName: "trash")
+                                            .font(.system(size: 11, weight: .semibold))
+                                            .foregroundStyle(Theme.muted)
+                                            .frame(width: 26, height: 26)
+                                            .background(Circle().fill(Color.white.opacity(0.08)))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .pointer()
+                                    .help("Delete this run")
+                                    .transition(.opacity)
+                                }
+                            }
                     }
-                    Text(path)
-                        .font(Theme.mono(11))
-                        .foregroundStyle(Theme.muted)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(path)
+                            .font(Theme.mono(11))
+                            .foregroundStyle(Theme.muted)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer(minLength: 8)
+                        Text(analysis.profile.title)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Theme.faint)
+                    }
                 }
                 HStack(spacing: 8) {
                     ForEach(Strategy.allCases) { strategy in
@@ -242,7 +283,9 @@ struct CommandBar: View {
             )
             .animation(.easeOut(duration: 0.15), value: focused)
 
-            DeviceToggle(selection: $model.strategy)
+            ProfileToggle()
+
+            DeviceToggle(selection: $model.strategy, compact: true)
 
             Button {
                 model.analyze()
@@ -280,7 +323,7 @@ struct EmptyStateView: View {
                     .font(Theme.display(34))
                     .multilineTextAlignment(.center)
                     .lineSpacing(2)
-                Text("Same Lighthouse settings as PageSpeed Insights, so localhost and staging get the scores Google would give them.")
+                Text("PageSpeed mode reproduces the scores pagespeed.web.dev would give. Lighthouse mode runs stock Lighthouse, like Chrome DevTools.")
                     .font(.system(size: 14))
                     .foregroundStyle(Theme.muted)
                     .multilineTextAlignment(.center)
