@@ -4,7 +4,7 @@
 
 ## Gauge
 
-A native macOS app that runs Lighthouse on your Mac with the same settings as PageSpeed Insights, so you can score localhost, staging and any page your Mac can reach, with no quota. It shows performance, accessibility, best practices, SEO and agentic browsing scores for mobile and desktop, and also works headless through a local PageSpeed-compatible API, a CLI and an MCP server for Claude.
+A friendly Mac app that tells you how fast and well built your web pages are, the same way Google sees them. Test anything you are working on, as often as you like, and see at a glance what to improve before your visitors notice.
 
 ### License
 
